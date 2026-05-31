@@ -285,14 +285,14 @@ class VisionService:
 
         return detected[:5]
 
-    def _are_colors_similar(self, rgb1: tuple, rgb2: tuple, threshold: int = 30) -> bool:
-        """Проверяет, похожи ли два RGB цвета"""
+    def _are_colors_similar(self, rgb1: tuple, rgb2: tuple, threshold: int = 50) -> bool:
+        """Проверяет, похожи ли два RGB цвета (Евклидово расстояние)"""
         r1, g1, b1 = rgb1
         r2, g2, b2 = rgb2
         distance = ((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2) ** 0.5
         return distance < threshold
 
-    def _deduplicate_colors(self, colors: List[np.ndarray], threshold: int = 30) -> List[np.ndarray]:
+    def _deduplicate_colors(self, colors: List[np.ndarray], threshold: int = 50) -> List[np.ndarray]:
         """Удаляет похожие цвета"""
         if len(colors) <= 1:
             return colors
@@ -308,70 +308,99 @@ class VisionService:
             if not is_duplicate:
                 unique_colors.append(color)
 
-        return unique_colors[:3]
+        return unique_colors
 
-    def extract_dominant_colors(self, image: Image.Image, n_colors: int = 4) -> List[str]:
-        """Извлекает доминирующие цвета, пытаясь исключить фон"""
+    def extract_dominant_colors(self, image: Image.Image, n_colors: int = 3) -> List[str]:
+        """Извлекает доминирующие цвета товара (исключая фон)"""
 
         # Увеличиваем размер для лучшего анализа
-        image_small = image.resize((200, 200))
+        image_small = image.resize((300, 300))
         img_array = np.array(image_small)
 
-        # Получаем цвет углов (обычно это фон)
         h, w = img_array.shape[0], img_array.shape[1]
+
+        # Берем центральную область (50% от размера) — там точно объект
+        crop_h_start = int(h * 0.25)  # 25% сверху
+        crop_h_end = int(h * 0.75)  # 75% снизу
+        crop_w_start = int(w * 0.25)  # 25% слева
+        crop_w_end = int(w * 0.75)  # 75% справа
+
+        center_area = img_array[crop_h_start:crop_h_end, crop_w_start:crop_w_end]
+
+        if center_area.size == 0:
+            center_area = img_array
+
+        # Получаем цвет углов (фон)
         corner_colors = [
-            tuple(img_array[0, 0]),  # левый верхний
-            tuple(img_array[0, w - 1]),  # правый верхний
-            tuple(img_array[h - 1, 0]),  # левый нижний
-            tuple(img_array[h - 1, w - 1]),  # правый нижний
+            tuple(img_array[5, 5]),  # левый верхний
+            tuple(img_array[5, w - 6]),  # правый верхний
+            tuple(img_array[h - 6, 5]),  # левый нижний
+            tuple(img_array[h - 6, w - 6]),  # правый нижний
         ]
 
-        # Определяем доминирующий цвет фона (самый частый по углам)
-        from collections import Counter
-        corner_counter = Counter(corner_colors)
-        bg_color = corner_counter.most_common(1)[0][0]
+        # Усредняем цвет фона
+        bg_r = sum(c[0] for c in corner_colors) // 4
+        bg_g = sum(c[1] for c in corner_colors) // 4
+        bg_b = sum(c[2] for c in corner_colors) // 4
+        bg_brightness = (bg_r + bg_g + bg_b) // 3
 
-        # Преобразуем пиксели в список
-        pixels = img_array.reshape(-1, 3)
+        # Собираем все пиксели центральной области
+        pixels = center_area.reshape(-1, 3)
+
+        # Фильтруем пиксели, исключая цвет фона
+        filtered_pixels = []
+        for p in pixels:
+            r, g, b = p
+            brightness = (r + g + b) // 3
+            # Исключаем пиксели, похожие на фон
+            if abs(r - bg_r) < 60 and abs(g - bg_g) < 60 and abs(b - bg_b) < 60:
+                continue
+            # Исключаем слишком темные (< 30) и слишком светлые (> 240)
+            if brightness < 30 or brightness > 240:
+                continue
+            filtered_pixels.append(p)
+
+        # Если после фильтрации не осталось пикселей, берем все из центра
+        if len(filtered_pixels) < 50:
+            filtered_pixels = [p for p in pixels if 40 <= (p[0] + p[1] + p[2]) // 3 <= 235]
+
+        if len(filtered_pixels) == 0:
+            filtered_pixels = pixels
+
+        filtered_pixels = np.array(filtered_pixels)
 
         # Применяем K-means
-        kmeans = KMeans(n_clusters=n_colors, random_state=42, n_init=10)
-        kmeans.fit(pixels)
+        if len(filtered_pixels) > 100:
+            kmeans = KMeans(n_clusters=min(n_colors, len(filtered_pixels) // 10), random_state=42, n_init=10)
+            kmeans.fit(filtered_pixels)
+            colors = kmeans.cluster_centers_.astype(int)
+            counts = np.bincount(kmeans.labels_)
+            # Сортируем по частоте
+            sorted_indices = np.argsort(counts)[::-1]
+            sorted_colors = colors[sorted_indices]
+        else:
+            # Если пикселей мало, берем средний цвет
+            avg_color = np.mean(filtered_pixels, axis=0).astype(int)
+            sorted_colors = [avg_color]
 
-        colors = kmeans.cluster_centers_.astype(int)
-        counts = np.bincount(kmeans.labels_)
+        # Выбираем самые насыщенные цвета (не серые)
+        vibrant_colors = []
+        for c in sorted_colors:
+            r, g, b = c
+            # Насыщенность: отклонение от серого
+            saturation = abs(r - g) + abs(g - b) + abs(r - b)
+            if saturation > 40 or len(vibrant_colors) == 0:
+                vibrant_colors.append(c)
+            if len(vibrant_colors) >= 2:
+                break
 
-        # Сортируем по частоте
-        sorted_indices = np.argsort(counts)[::-1]
-        sorted_colors = colors[sorted_indices]
-
-        # Убираем цвет, похожий на фон
-        unique_colors = []
-        for color in sorted_colors:
-            color_tuple = tuple(color)
-            # Проверяем, не похож ли цвет на фон
-            if not self._are_colors_similar(color_tuple, bg_color, threshold=50):
-                unique_colors.append(color)
-            else:
-                print(f"  Исключен цвет фона: {color_tuple}")
-
-        # Если после исключения фона не осталось цветов, берем первый цвет K-means
-        if not unique_colors:
-            unique_colors = [sorted_colors[0]]
-
-        # Удаляем похожие цвета между собой
-        deduplicated = self._deduplicate_colors(unique_colors, threshold=40)
+        if not vibrant_colors:
+            vibrant_colors = sorted_colors[:2]
 
         # Преобразуем в RGB строки
-        rgb_colors = [f"rgb({c[0]},{c[1]},{c[2]})" for c in deduplicated[:2]]
+        rgb_colors = [f"rgb({c[0]},{c[1]},{c[2]})" for c in vibrant_colors[:2]]
 
-        print(f"Извлеченные цвета (исключая фон): {rgb_colors}")
+        print(f"Цвет фона (углы): rgb({bg_r},{bg_g},{bg_b})")
+        print(f"Цвета товара: {rgb_colors}")
 
         return rgb_colors
-
-    def _are_colors_similar(self, rgb1: tuple, rgb2: tuple, threshold: int = 40) -> bool:
-        """Проверяет, похожи ли два RGB цвета"""
-        r1, g1, b1 = rgb1
-        r2, g2, b2 = rgb2
-        distance = ((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2) ** 0.5
-        return distance < threshold

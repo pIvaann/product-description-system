@@ -2,14 +2,18 @@ from typing import Dict, Any, List
 import random
 import re
 from collections import defaultdict
+import os
+from .gigachat_service import GigaChatService
 
-# Хранилище использованных шаблонов для каждого изображения
+# Инициализация GigaChat
+gigachat = GigaChatService()
+
 used_templates = defaultdict(list)
 
 
 class DescriptionGenerator:
     def __init__(self):
-        print("✅ Генератор описаний готов (с вариативностью)")
+        print("✅ Генератор описаний готов (универсальная версия)")
 
     async def generate_description(
             self,
@@ -24,17 +28,20 @@ class DescriptionGenerator:
         objects = features.get('objects', [])
         colors = features.get('colors', [])
 
-        # Определяем категорию и тип товара
-        category, product_type = self._detect_category_and_type(base_desc, objects)
-
         # Преобразуем RGB в названия цветов
         color_names = self._get_color_names(colors)
         main_color = color_names[0] if color_names else ""
 
-        print(f"Определено: категория={category}, тип={product_type}, цвет={main_color}")
-        print(f"Цвета (RGB): {colors} → Названия: {color_names}")
+        # Очищаем базовое описание от лишнего
+        base_desc_clean = self._clean_description(base_desc)
 
-        # Получаем настройки
+        # Формируем список объектов
+        objects_text = ", ".join(objects[:3]) if objects else base_desc_clean
+
+        print(f"Обнаружено на фото: {base_desc_clean}")
+        print(f"Объекты: {objects}")
+        print(f"Цвета: {color_names}")
+
         if settings is None:
             settings = {}
 
@@ -43,21 +50,39 @@ class DescriptionGenerator:
         self.current_use_bullet_points = settings.get('use_bullet_points', 1)
         self.current_length = settings.get('description_length', 'medium')
         self.current_include_colors = settings.get('include_colors', 1)
-        self.current_include_materials = settings.get('include_materials', 1)
-        self.current_include_benefits = settings.get('include_benefits', 1)
-
-        print(f"Настройки: tone={self.current_tone}, length={self.current_length}, emojis={self.current_use_emojis}")
 
         has_custom_prompt = custom_prompt and custom_prompt.strip() and len(custom_prompt.strip()) > 10
 
-        if has_custom_prompt:
-            description = self._from_custom_prompt(custom_prompt, product_type, main_color, objects)
-        else:
-            description = self._get_description_by_category_with_variety(
-                category, product_type, main_color, base_desc, objects, generation_id
+        description = None
+
+        # Пытаемся использовать GigaChat (если настроен)
+        use_gigachat = True
+        if use_gigachat and gigachat.is_available():
+            print("🎯 Генерация через GigaChat...")
+            description = await gigachat.generate_description(
+                product_type=base_desc_clean,
+                color=main_color,
+                features={"objects": objects, "base_description": base_desc_clean},
+                style=template_style,
+                tone=self.current_tone,
+                length=self.current_length,
+                custom_prompt=custom_prompt if has_custom_prompt else None
             )
 
-        title = self._get_title(category, product_type, main_color)
+        # Если GigaChat не сработал, используем универсальный шаблон
+        if not description:
+            print("🔄 Используем универсальную генерацию...")
+            if has_custom_prompt:
+                description = self._from_custom_prompt(custom_prompt, base_desc_clean, main_color, objects)
+            else:
+                description = self._get_universal_description(
+                    base_desc_clean, main_color, objects,
+                    template_style, self.current_tone, self.current_length,
+                    self.current_use_emojis, self.current_use_bullet_points
+                )
+
+        # Генерируем заголовок
+        title = await self._get_universal_title(base_desc_clean, main_color)
         short_description = description.split('.')[0] + '.' if '.' in description else description[:100]
 
         return {
@@ -66,457 +91,253 @@ class DescriptionGenerator:
             "full_description": description,
             "style": template_style,
             "attributes": {
-                "category": category,
-                "product_type": product_type,
+                "description": base_desc_clean,
                 "colors": color_names,
-                "objects": objects,
-                "base_description": base_desc
+                "objects": objects
             }
         }
 
-    def _get_emoji(self) -> str:
-        """Возвращает эмодзи в зависимости от тональности"""
-        if not self.current_use_emojis:
+    def _clean_description(self, text: str) -> str:
+        """Очищает базовое описание от лишних слов и английского мусора"""
+
+        # Список слов для удаления
+        remove_words = [
+            'a man wearing', 'a woman wearing', 'a person wearing',
+            'a man', 'a woman', 'a person', 'wearing', 'with',
+            'man', 'woman', 'person', 'people', 'human',
+            'there is', 'there are', 'this is', 'that is',
+            'in the', 'on the', 'at the', 'of the',
+            'black shirt and', 'white shirt and', 'red shirt and',
+            'a black', 'a white', 'a red', 'a blue', 'a green'
+        ]
+
+        # Удаляем фразы
+        for phrase in remove_words:
+            text = text.replace(phrase, '')
+
+        # Удаляем одиночные буквы a, an, the в начале
+        text = re.sub(r'^a\s+', '', text)
+        text = re.sub(r'^an\s+', '', text)
+        text = re.sub(r'^the\s+', '', text)
+
+        # Удаляем лишние пробелы
+        text = re.sub(r'\s+', ' ', text)
+        text = text.strip()
+
+        # Если осталась английская фраза из 1-2 слов — удаляем
+        words = text.split()
+        if len(words) <= 2 and all(w.isalpha() and len(w) < 6 for w in words):
+            # Проверяем, не русское ли слово
+            import unicodedata
+            def is_cyrillic(word):
+                return any('Cyrillic' in unicodedata.name(ch, '') for ch in word)
+
+            if not any(is_cyrillic(w) for w in words):
+                text = ""
+
+        # Делаем первую букву заглавной
+        if text and len(text) > 0:
+            text = text[0].upper() + text[1:]
+
+        # Если после очистки текст пустой, возвращаем стандартное описание
+        if not text or len(text) < 3:
+            text = "Качественный товар"
+
+        print(f"Очищенное описание: {text}")
+
+        return text
+
+    def _get_emoji(self, use_emojis: int, tone: str) -> str:
+        """Возвращает эмодзи"""
+        if not use_emojis:
             return ""
 
         emojis = {
-            'professional': ['✨', '💎', '⭐', '📌', '🔹'],
-            'friendly': ['😊', '👍', '👌', '💪', '🎯'],
-            'enthusiastic': ['🔥', '🎉', '⚡', '💥', '🚀'],
-            'luxury': ['👑', '💎', '✨', '🌟', '💫']
+            'professional': ['✨', '💎', '⭐'],
+            'friendly': ['😊', '👍', '👌'],
+            'enthusiastic': ['🔥', '🎉', '⚡'],
+            'luxury': ['👑', '💎', '✨']
         }
-        return random.choice(emojis.get(self.current_tone, emojis['professional']))
+        return random.choice(emojis.get(tone, emojis['professional']))
 
-    def _get_length_multiplier(self) -> int:
-        """Возвращает множитель длины"""
-        return {'short': 1, 'medium': 2, 'long': 3}.get(self.current_length, 2)
-
-    def _get_description_by_category_with_variety(
-            self, category: str, product_type: str, color: str, description: str, objects: list,
-            generation_id: str = None
+    def _get_universal_description(
+            self, description: str, color: str, objects: list,
+            style: str, tone: str, length: str, use_emojis: int, use_bullet_points: int
     ) -> str:
-        """Возвращает описание с вариативностью"""
+        """Универсальное описание для любых товаров"""
 
-        if category == 'grill':
-            return self._grill_description_variety(product_type, color, generation_id)
-        elif category == 'furniture':
-            return self._furniture_description_variety(product_type, color, generation_id)
-        elif category == 'electronics':
-            return self._electronics_description_variety(product_type, color, generation_id)
-        elif category == 'clothing':
-            return self._clothing_description_variety(product_type, color, description, objects, generation_id)
-        else:
-            return self._general_description_variety(product_type, color, generation_id)
+        emoji = self._get_emoji(use_emojis, tone)
+        color_text = f" {color} цвета" if color else ""
 
-    def _get_unused_index(self, max_index: int, used_key: str) -> int:
-        """Возвращает неиспользованный индекс шаблона"""
-        used = used_templates.get(used_key, [])
+        # Настройки длины
+        if length == 'short':
+            templates = [
+                f"{emoji} {description}{color_text}. Отличное качество по доступной цене.",
+                f"{emoji} {description}{color_text} — идеальный выбор для вас!",
+                f"{description}{color_text}. Рекомендуем к покупке!"
+            ]
+        elif length == 'long':
+            templates = [
+                f"""{emoji} {description}{color_text}.
 
-        if len(used) >= max_index:
-            used_templates[used_key] = []
-            used = []
-
-        available = [i for i in range(max_index) if i not in used]
-
-        if not available:
-            available = list(range(max_index))
-
-        chosen = random.choice(available)
-        used_templates[used_key].append(chosen)
-
-        return chosen
-
-    def _clothing_description_variety(self, product_type: str, color: str, description: str, objects: list,
-                                      generation_id: str = None) -> str:
-        """Описание для одежды с вариативностью"""
-        color_text = f" {color}" if color and self.current_include_colors else ""
-        used_key = f"clothing_{product_type}_{generation_id or 'default'}"
-        emoji = self._get_emoji()
-        length_mult = self._get_length_multiplier()
-
-        templates = {
-            1: [  # Короткое
-                f"{emoji} {product_type.capitalize()}{color_text}. Качественный материал, отличная посадка. Рекомендуем!",
-                f"{emoji} {product_type.capitalize()}{color_text} — идеальный выбор для повседневной носки.",
-                f"{product_type.capitalize()}{color_text}. Комфорт и стиль в каждой детали."
-            ],
-            2: [  # Среднее
-                f"""{emoji} {product_type.capitalize()}{color_text} — идеальный выбор для повседневного гардероба.
-
-Сочетает в себе комфорт и стиль. Изготовлен из качественных материалов, обеспечивающих приятные тактильные ощущения.
-
-Отличное решение для создания базового образа. Рекомендуем!""",
-
-                f"""{emoji} {product_type.capitalize()}{color_text} — то, что нужно для комфортной жизни!
-
-Мягкий, теплый, стильный — этот {product_type} станет вашим фаворитом. Доступная цена и высокое качество ждут вас!""",
-
-                f"""{product_type.capitalize()}{color_text}. Характеристики: универсальный размер, качественный материал.
-
-Преимущества:
-• Не требует особого ухода
-• Сохраняет форму после стирки
-• Подходит для любой погоды
-
-Заказывайте сегодня!"""
-            ],
-            3: [  # Длинное
-                f"""{emoji} {product_type.capitalize()}{color_text} премиум-класса.
-
-Эксклюзивная модель из коллекции этого сезона. {product_type.capitalize()} отличается безупречным кроем и изысканным дизайном.
+Этот товар отличается высоким качеством и надежностью. Изготовлен из качественных материалов, обеспечивающих долговечность и комфорт в использовании.
 
 ✨ Особенности:
-• Высококачественные материалы
-• Продуманный крой
-• Универсальный размер
+• Высокое качество материалов
+• Современный дизайн
+• Удобство в использовании
+• Доступная цена
 
-Оцените качество, которое вы заслуживаете. Количество ограничено!""",
+Не упустите возможность приобрести этот товар по выгодной цене! Доставка по всей России.""",
 
-                f"""{emoji} {product_type.capitalize()}{color_text} — ваша надежная защита от непогоды.
+                f"""{emoji} {description}{color_text} — отличный выбор для дома и не только.
 
-Этот {product_type} сочетает в себе элегантность и практичность. Изготовлен из качественных материалов, обеспечивающих комфорт.
-
-УНИВЕРСАЛЬНОСТЬ
-
-Лаконичный дизайн делает этот {product_type} основой вашего гардероба. Он легко сочетается с джинсами, брюками, юбками.
-
-Создавайте стильные образы каждый день! Закажите свой идеальный {product_type} сейчас!"""
-            ]
-        }
-
-        available_templates = templates.get(length_mult, templates[2])
-        idx = self._get_unused_index(len(available_templates), used_key)
-        return available_templates[idx]
-
-    def _grill_description_variety(self, product_type: str, color: str, generation_id: str = None) -> str:
-        """Описание для мангалов с вариативностью"""
-        color_text = f" {color}" if color and self.current_include_colors else ""
-        used_key = f"grill_{generation_id or 'default'}"
-        emoji = self._get_emoji()
-        length_mult = self._get_length_multiplier()
-
-        templates = {
-            1: [
-                f"{emoji} {product_type.capitalize()}{color_text}. Жаропрочная сталь, устойчивая конструкция.",
-                f"{emoji} {product_type.capitalize()}{color_text} для идеального шашлыка на природе."
-            ],
-            2: [
-                f"""{emoji} {product_type.capitalize()}{color_text} для настоящих ценителей шашлыка.
-
-Жаропрочная сталь, устойчивая конструкция, удобная высота. Все для идеального приготовления мяса.
-
-Берите с собой на природу — компактно складывается и легко моется.""",
-
-                f"""{emoji} {product_type.capitalize()}{color_text} — незаменимый помощник на пикнике!
-
-Особенности:
-• Толстый металл не прогорает
-• Регулируемая решетка
-• Антипригарное покрытие
-
-Сделайте свой отдых вкуснее!"""
-            ],
-            3: [
-                f"""{emoji} {product_type.capitalize()}{color_text} от проверенного производителя.
-
-Подарите себе и близким ароматные шашлыки без хлопот. {product_type.capitalize()} собирается за 5 минут и служит годами.
-
-🔥 Преимущества:
-• Жаропрочная сталь
-• Устойчивые ножки
-• Простота сборки
-• Легкий уход
-
-Заказывайте сейчас — действует скидка на первую покупку!"""
-            ]
-        }
-
-        available_templates = templates.get(length_mult, templates[2])
-        idx = self._get_unused_index(len(available_templates), used_key)
-        return available_templates[idx]
-
-    def _furniture_description_variety(self, product_type: str, color: str, generation_id: str = None) -> str:
-        """Описание для мебели с вариативностью"""
-        color_text = f" {color}" if color and self.current_include_colors else ""
-        used_key = f"furniture_{generation_id or 'default'}"
-        emoji = self._get_emoji()
-        length_mult = self._get_length_multiplier()
-
-        templates = {
-            1: [
-                f"{emoji} {product_type.capitalize()}{color_text}. Качественные материалы, стильный дизайн.",
-                f"{emoji} {product_type.capitalize()}{color_text} для вашего уютного дома."
-            ],
-            2: [
-                f"""{emoji} {product_type.capitalize()}{color_text} — стильное решение для вашего дома.
-
-Качественные материалы, надежная фурнитура, современный дизайн. {product_type.capitalize()} прослужит долгие годы.
-
-Доставка, сборка, гарантия — все включено!""",
-
-                f"""{emoji} {product_type.capitalize()}{color_text}. Создайте уют в своем доме!
-
-• Экологичные материалы
-• Устойчивая конструкция
-• Простота ухода
-
-Преобразите интерьер с минимальными затратами!"""
-            ],
-            3: [
-                f"""{emoji} {product_type.capitalize()}{color_text} — идеальное сочетание цены и качества.
-
-Компактный размер, удобная форма, приятный цвет. {product_type.capitalize()} подойдет для любой комнаты.
-
-✨ Преимущества:
-• Экологичные материалы
-• Надежная конструкция
-• Простота сборки
-• Долговечность
-
-Оцените комфорт уже сегодня!"""
-            ]
-        }
-
-        available_templates = templates.get(length_mult, templates[2])
-        idx = self._get_unused_index(len(available_templates), used_key)
-        return available_templates[idx]
-
-    def _electronics_description_variety(self, product_type: str, color: str, generation_id: str = None) -> str:
-        """Описание для электроники с вариативностью"""
-        color_text = f" {color}" if color and self.current_include_colors else ""
-        used_key = f"electronics_{generation_id or 'default'}"
-        emoji = self._get_emoji()
-        length_mult = self._get_length_multiplier()
-
-        templates = {
-            1: [
-                f"{emoji} {product_type.capitalize()}{color_text}. Высокая производительность, стильный дизайн.",
-                f"{emoji} Современный {product_type}{color_text} по доступной цене."
-            ],
-            2: [
-                f"""{emoji} {product_type.capitalize()}{color_text} — современные технологии по доступной цене.
-
-Высокая производительность, долгое время работы, стильный дизайн. {product_type.capitalize()} станет вашим надежным помощником.
-
-Гарантия 12 месяцев. Заказывайте!""",
-
-                f"""{emoji} {product_type.capitalize()}{color_text} — выбор тех, кто ценит качество.
-
-Характеристики:
-• Быстрый отклик
-• Интуитивно понятный интерфейс
-• Энергоэффективность
-
-Успейте купить по специальной цене!"""
-            ],
-            3: [
-                f"""{emoji} {product_type.capitalize()}{color_text} — обновите свои гаджеты!
-
-Передовые функции, надежная сборка, доступная цена. {product_type.capitalize()} превзойдет ваши ожидания.
-
-⚡ Технические характеристики:
-• Высокая производительность
-• Долгое время работы
-• Быстрая зарядка
-• Совместимость с популярными сервисами
-
-Бесплатная доставка по городу!"""
-            ]
-        }
-
-        available_templates = templates.get(length_mult, templates[2])
-        idx = self._get_unused_index(len(available_templates), used_key)
-        return available_templates[idx]
-
-    def _general_description_variety(self, product_type: str, color: str, generation_id: str = None) -> str:
-        """Универсальное описание с вариативностью"""
-        color_text = f" {color}" if color and self.current_include_colors else ""
-        used_key = f"general_{generation_id or 'default'}"
-        emoji = self._get_emoji()
-        length_mult = self._get_length_multiplier()
-
-        templates = {
-            1: [
-                f"{emoji} {product_type.capitalize()}{color_text}. Качество и надежность по доступной цене.",
-                f"{emoji} Отличный выбор — {product_type}{color_text} для вас!"
-            ],
-            2: [
-                f"""{emoji} {product_type.capitalize()}{color_text} — отличный выбор для вас и вашей семьи.
-
-Качество, надежность, доступная цена — все это о нашем {product_type}е.
-
-Успейте заказать по выгодной цене!""",
-
-                f"""{emoji} {product_type.capitalize()}{color_text} — лучшее предложение на рынке!
-
-Преимущества:
-• Гарантия качества
-• Быстрая доставка
+Почему стоит купить?
+• Гарантированное качество
+• Надежные материалы
+• Стильный внешний вид
 • Приемлемая цена
 
-Не упустите возможность!"""
-            ],
-            3: [
-                f"""{emoji} {product_type.capitalize()}{color_text} — то, что вы искали!
-
-Стильный дизайн, удобство использования, долговечность. {product_type.capitalize()} прослужит вам долго.
-
-✨ Почему выбирают нас:
-• Высокое качество материалов
-• Доступные цены
-• Быстрая доставка
-• Гарантия качества
-
-Заказывайте сейчас — количество ограничено!"""
+Успейте заказать по специальной цене!"""
             ]
-        }
+        else:  # medium
+            templates = [
+                f"{emoji} {description}{color_text}. Высокое качество, надежность и стильный дизайн по доступной цене.",
+                f"{emoji} {description}{color_text} — лучший выбор для тех, кто ценит качество и комфорт.",
+                f"{description}{color_text}. Отличное соотношение цены и качества. Рекомендуем!"
+            ]
 
-        available_templates = templates.get(length_mult, templates[2])
-        idx = self._get_unused_index(len(available_templates), used_key)
-        return available_templates[idx]
+        description_text = random.choice(templates)
 
-    def _detect_category_and_type(self, description: str, objects: list) -> tuple:
-        """Определяет категорию и тип товара"""
-        desc_lower = description.lower()
-        all_text = desc_lower + ' ' + ' '.join(objects)
+        # Добавляем объекты если есть
+        if objects and len(objects) > 0 and length != 'short':
+            objects_str = ", ".join(objects[:2])
+            description_text += f" В составе: {objects_str}."
 
-        clothing_keywords = [
-            'shirt', 'sweater', 'jacket', 'pants', 'dress', 'hat', 'coat',
-            't-shirt', 'tshirt', 'hoodie', 'blouse', 'skirt', 'turtleneck',
-            'свитер', 'рубашка', 'куртка', 'платье', 'шапка', 'футболка', 'водолазка'
+        return description_text
+
+    async def _get_universal_title(self, description: str, color: str) -> str:
+        """Универсальный заголовок с переводом"""
+        color_prefix = f"{color} " if color and color != 'цветной' else ""
+
+        # Берем первые 3-5 слов из описания для заголовка
+        words = description.split()
+        if len(words) > 4:
+            title_base = ' '.join(words[:4])
+        else:
+            title_base = description
+
+        # Переводим на русский если есть английские слова
+        if re.search(r'[a-zA-Z]', title_base):
+            try:
+                from deep_translator import GoogleTranslator
+                translator = GoogleTranslator(source='en', target='ru')
+                translated = translator.translate(title_base)
+                if translated:
+                    title_base = translated
+            except Exception as e:
+                print(f"Ошибка перевода заголовка: {e}")
+
+        titles = [
+            f"{color_prefix}{title_base}",
+            f"{title_base} — отличный выбор",
+            f"Купить {color_prefix}{title_base}"
         ]
 
-        if any(word in all_text for word in clothing_keywords):
-            return 'clothing', self._get_clothing_type(all_text)
-
-        if any(word in all_text for word in ['grill', 'barbecue', 'мангал', 'гриль', 'charcoal', 'bbq']):
-            return 'grill', 'мангал'
-
-        if any(word in all_text for word in ['sofa', 'диван', 'chair', 'стул', 'table', 'стол', 'bed', 'кровать']):
-            return 'furniture', 'мебель'
-
-        if any(word in all_text for word in ['phone', 'телефон', 'laptop', 'ноутбук', 'tv', 'телевизор']):
-            return 'electronics', 'электроника'
-
-        return 'general', 'товар'
-
-    def _get_clothing_type(self, text: str) -> str:
-        if 'turtleneck' in text or 'водолазка' in text:
-            return 'водолазка'
-        if 'sweater' in text or 'свитер' in text:
-            return 'свитер'
-        if 'shirt' in text or 'рубашка' in text or 'футболка' in text or 't-shirt' in text:
-            return 'футболка'
-        if 'jacket' in text or 'куртка' in text:
-            return 'куртка'
-        if 'dress' in text or 'платье' in text:
-            return 'платье'
-        return 'одежда'
+        return random.choice(titles)
 
     def _get_color_names(self, rgb_colors: List[str]) -> List[str]:
-        """Преобразует RGB коды в названия цветов"""
+        """Преобразует RGB коды в названия цветов используя евклидово расстояние"""
 
-        # Карта точных соответствий
-        exact_color_map = {
-            'rgb(0,0,0)': 'черный',
-            'rgb(27,27,27)': 'черный',
-            'rgb(255,255,255)': 'белый',
-            'rgb(254,254,253)': 'белый',
-            'rgb(250,250,250)': 'белый',
-            'rgb(87,87,65)': 'зеленый',
-            'rgb(100,100,100)': 'серый',
-            'rgb(128,128,128)': 'серый',
-            'rgb(160,126,109)': 'коричневый',
-            'rgb(193,165,145)': 'бежевый',
-            'rgb(200,50,50)': 'красный',
-            'rgb(220,60,60)': 'красный',
-            'rgb(50,50,200)': 'синий',
-            'rgb(60,60,220)': 'синий',
-            'rgb(255,255,0)': 'желтый',
-            'rgb(255,200,100)': 'оранжевый',
-            'rgb(100,200,100)': 'зеленый',
-            'rgb(200,150,100)': 'бежевый',
-            'rgb(150,100,50)': 'коричневый',
-            'rgb(200,100,150)': 'розовый'
-        }
+        # Эталонные цвета (R, G, B, название)
+        reference_colors = [
+            (0, 0, 0, 'черный'),  # Черный
+            (255, 255, 255, 'белый'),  # Белый
+            (255, 0, 0, 'красный'),  # Красный
+            (0, 255, 0, 'зеленый'),  # Зеленый
+            (0, 0, 255, 'синий'),  # Синий
+            (255, 255, 0, 'желтый'),  # Желтый
+            (255, 165, 0, 'оранжевый'),  # Оранжевый
+            (255, 192, 203, 'розовый'),  # Розовый
+            (128, 0, 128, 'фиолетовый'),  # Фиолетовый
+            (165, 42, 42, 'коричневый'),  # Коричневый
+            (128, 128, 128, 'серый'),  # Серый
+            (192, 192, 192, 'светло-серый'),  # Светло-серый
+            (64, 64, 64, 'темно-серый'),  # Темно-серый
+            (0, 128, 128, 'бирюзовый'),  # Бирюзовый
+            (255, 20, 147, 'малиновый'),  # Малиновый
+            (147, 112, 219, 'лавандовый'),  # Лавандовый
+            (210, 105, 30, 'шоколадный'),  # Шоколадный
+            (0, 100, 0, 'темно-зеленый'),  # Темно-зеленый
+            (100, 0, 0, 'бордовый'),  # Бордовый
+            (25, 25, 112, 'темно-синий'),  # Темно-синий
+        ]
+
+        def color_distance(rgb1, rgb2):
+            """Евклидово расстояние между двумя RGB цветами"""
+            return ((rgb1[0] - rgb2[0]) ** 2 +
+                    (rgb1[1] - rgb2[1]) ** 2 +
+                    (rgb1[2] - rgb2[2]) ** 2) ** 0.5
 
         colors = []
 
-        for rgb in rgb_colors[:2]:
-            # Сначала проверяем точное соответствие
-            if rgb in exact_color_map:
-                colors.append(exact_color_map[rgb])
-                continue
-
-            # Пытаемся распарсить RGB значения
+        for rgb_str in rgb_colors:
             try:
-                # Извлекаем числа из строки RGB
-                numbers = re.findall(r'\d+', rgb)
+                # Парсим RGB значения
+                numbers = re.findall(r'\d+', rgb_str)
                 if len(numbers) == 3:
                     r = int(numbers[0])
                     g = int(numbers[1])
                     b = int(numbers[2])
 
-                    # Определяем цвет по значениям
-                    if r > 200 and g < 100 and b < 100:
-                        colors.append('красный')
-                    elif r < 100 and g > 200 and b < 100:
-                        colors.append('зеленый')
-                    elif r < 100 and g < 100 and b > 200:
-                        colors.append('синий')
-                    elif r > 200 and g > 200 and b < 100:
-                        colors.append('желтый')
-                    elif r > 200 and g > 200 and b > 200:
-                        colors.append('белый')
-                    elif r < 80 and g < 80 and b < 80:
-                        colors.append('черный')
-                    elif r > 200 and g > 150 and b < 150:
-                        colors.append('оранжевый')
-                    elif r > 150 and g < 100 and b > 150:
-                        colors.append('розовый')
-                    elif r > 150 and g > 150 and b < 200:
-                        colors.append('светло-серый')
-                    elif abs(r - g) < 30 and abs(g - b) < 30:
+                    # Ищем ближайший эталонный цвет
+                    min_distance = float('inf')
+                    best_match = 'цветной'
+
+                    for ref_r, ref_g, ref_b, ref_name in reference_colors:
+                        dist = color_distance((r, g, b), (ref_r, ref_g, ref_b))
+                        if dist < min_distance:
+                            min_distance = dist
+                            best_match = ref_name
+
+                    # Если расстояние большое, определяем по яркости
+                    if min_distance > 150:
                         brightness = (r + g + b) // 3
-                        if brightness > 200:
-                            colors.append('светлый')
-                        elif brightness < 80:
-                            colors.append('темный')
+                        if brightness < 50:
+                            best_match = 'черный'
+                        elif brightness > 220:
+                            best_match = 'белый'
                         else:
-                            colors.append('серый')
-                    else:
-                        colors.append('цветной')
+                            best_match = 'цветной'
+
+                    colors.append(best_match)
                 else:
-                    colors.append('цветной')
+                    colors.append('')
             except Exception as e:
-                print(f"Ошибка парсинга цвета {rgb}: {e}")
-                colors.append('цветной')
+                print(f"Ошибка парсинга цвета: {e}")
+                colors.append('')
 
-        if not colors:
-            colors = ['']
-
-        # Убираем дубликаты цветов
+        # Убираем пустые и дубликаты
         unique_colors = []
         for c in colors:
-            if c not in unique_colors and c:
+            if c and c not in unique_colors:
                 unique_colors.append(c)
 
-        return unique_colors[:2] if unique_colors else ['']
+        # Убираем белый/черный/серый, если есть более насыщенный цвет
+        if len(unique_colors) > 1:
+            exclude = ['белый', 'черный', 'серый', 'светло-серый', 'темно-серый']
+            non_neutral = [c for c in unique_colors if c not in exclude]
+            if non_neutral:
+                unique_colors = non_neutral
 
-    def _get_title(self, category: str, product_type: str, color: str) -> str:
-        color_prefix = f"{color} " if color and self.current_include_colors else ""
+        print(f"Распознанные цвета RGB: {rgb_colors} -> {unique_colors}")
 
-        titles = {
-            'grill': [f"{color_prefix}{product_type.capitalize()}", f"{product_type.capitalize()} для шашлыка"],
-            'clothing': [f"{color_prefix}{product_type.capitalize()}", f"{product_type.capitalize()} премиум-класса"],
-            'general': [f"{color_prefix}{product_type.capitalize()}", f"Качественный {product_type}"]
-        }
+        return unique_colors[:1] if unique_colors else ['']
 
-        return random.choice(titles.get(category, titles['general']))
-
-    def _from_custom_prompt(self, template: str, product_type: str, color: str, objects: list) -> str:
+    def _from_custom_prompt(self, template: str, description: str, color: str, objects: list) -> str:
+        """Кастомный промпт"""
         result = template
-        result = result.replace('{category}', product_type)
+        result = result.replace('{category}', description)
         result = result.replace('{colors}', color)
-        result = result.replace('{objects}', ', '.join(objects[:2]) if objects else product_type)
+        result = result.replace('{objects}', ', '.join(objects[:2]) if objects else description)
         return result
