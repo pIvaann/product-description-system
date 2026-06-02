@@ -6,6 +6,8 @@ import Login from './components/Login';
 import Register from './components/Register';
 import History from './components/History';
 import Settings from './components/Settings';
+import Profile from './components/Profile';
+import ABTest from './components/ABTest';
 import { uploadImage, getResult, saveHistory, updateHistory, getSettings, getCurrentUser } from './services/api';
 import './styles/App.css';
 
@@ -20,6 +22,7 @@ function App() {
     const [lastUploadedFiles, setLastUploadedFiles] = useState(null);
     const [lastUsedStyle, setLastUsedStyle] = useState('marketing');
     const [userSettings, setUserSettings] = useState(null);
+    const [currentUser, setCurrentUser] = useState(null);
     const [checkingAuth, setCheckingAuth] = useState(true);
 
     const [currentStage, setCurrentStage] = useState(null);
@@ -27,32 +30,26 @@ function App() {
     const [currentMessage, setCurrentMessage] = useState('');
 
     useEffect(() => {
-        // ПРОВЕРКА ТОКЕНА ПРИ ЗАГРУЗКЕ
         const checkAuth = async () => {
             const token = localStorage.getItem('token');
-            console.log('Проверка токена:', token ? 'есть' : 'нет');
-
             if (!token) {
-                console.log('Токена нет → страница авторизации');
                 setIsAuthenticated(false);
                 setCheckingAuth(false);
                 return;
             }
-
-            // Проверяем, действителен ли токен
             try {
                 const user = await getCurrentUser();
-                console.log('Токен действителен, пользователь:', user);
+                console.log('Загружен пользователь:', user);
+                setCurrentUser(user);
                 setIsAuthenticated(true);
                 loadUserSettings();
             } catch (err) {
-                console.log('Токен недействителен:', err);
+                console.error('Ошибка авторизации:', err);
                 localStorage.removeItem('token');
                 setIsAuthenticated(false);
             }
             setCheckingAuth(false);
         };
-
         checkAuth();
     }, []);
 
@@ -71,6 +68,7 @@ function App() {
             localStorage.removeItem('token');
             setIsAuthenticated(false);
             setResult(null);
+            setCurrentUser(null);
         }
     };
 
@@ -147,7 +145,7 @@ function App() {
                             product_type: data.attributes?.product_type,
                             colors: data.attributes?.colors,
                             objects_detected: data.attributes?.objects,
-                            base_description: data.attributes?.base_description
+                            base_description: data.attributes?.description
                         });
                         setCurrentHistoryId(saveResponse.id);
                     } catch (err) {
@@ -168,10 +166,11 @@ function App() {
         intervalId = setInterval(poll, 2000);
     };
 
-    const handleSaveEditedText = async (editedText) => {
-        if (currentHistoryId) {
+    const handleSaveEditedText = async (editedText, historyId) => {
+        const id = historyId || currentHistoryId;
+        if (id) {
             try {
-                await updateHistory(currentHistoryId, { edited_text: editedText });
+                await updateHistory(id, { edited_text: editedText });
                 setResult({...result, full_description: editedText});
             } catch (err) {
                 console.error('Ошибка сохранения:', err);
@@ -179,7 +178,11 @@ function App() {
         }
     };
 
-    // Показываем загрузку, пока проверяем авторизацию
+    const handleUpdateUser = (updatedUser) => {
+        console.log('Обновляем пользователя:', updatedUser);
+        setCurrentUser(updatedUser);
+    };
+
     if (checkingAuth) {
         return (
             <div className="App">
@@ -191,7 +194,6 @@ function App() {
         );
     }
 
-    // ЕСЛИ НЕ АВТОРИЗОВАН — ПОКАЗЫВАЕМ СТРАНИЦУ ВХОДА
     if (!isAuthenticated) {
         return (
             <div className="App">
@@ -212,13 +214,19 @@ function App() {
         );
     }
 
-    // АВТОРИЗОВАН — ПОКАЗЫВАЕМ ОСНОВНОЙ ИНТЕРФЕЙС
     return (
         <div className="App">
             <header className="header">
                 <div className="header-top">
                     <h1>📸 Генератор описаний товаров</h1>
-                    <button onClick={handleLogout} className="logout-btn">🚪 Выйти</button>
+                    <div className="header-buttons">
+                        <button onClick={() => setActiveTab('profile')} className="profile-btn">
+                            👤 Личный кабинет
+                        </button>
+                        <button onClick={handleLogout} className="logout-btn">
+                            🚪 Выйти
+                        </button>
+                    </div>
                 </div>
                 <p>Загрузите фото товара и получите профессиональное описание</p>
             </header>
@@ -233,6 +241,9 @@ function App() {
                     </button>
                     <button className={activeTab === 'settings' ? 'tab-active' : 'tab'} onClick={() => setActiveTab('settings')}>
                         ⚙️ Настройки
+                    </button>
+                    <button className={activeTab === 'abtest' ? 'tab-active' : 'tab'} onClick={() => setActiveTab('abtest')}>
+                        🧪 A/B Тест
                     </button>
                 </div>
 
@@ -252,31 +263,52 @@ function App() {
                                 result={result}
                                 onSave={handleSaveEditedText}
                                 onRegenerate={handleRegenerate}
+                                historyId={currentHistoryId}
                             />
                         )}
                     </>
                 )}
 
+                {activeTab === 'profile' && (
+                    <Profile
+                        user={currentUser}
+                        onUpdateUser={handleUpdateUser}
+                    />
+                )}
+
                 {activeTab === 'history' && (
-                    <History onSelectItem={(item) => {
-                        setResult({
-                            title: item.product_type || 'Товар',
-                            full_description: item.edited_text || item.generated_text,
-                            short_description: (item.edited_text || item.generated_text).substring(0, 120),
-                            style: item.style,
-                            attributes: {
-                                product_type: item.product_type,
-                                colors: item.colors ? JSON.parse(item.colors) : [],
-                                objects: item.objects_detected ? JSON.parse(item.objects_detected) : []
-                            }
-                        });
-                        setCurrentHistoryId(item.id);
-                        setActiveTab('generator');
-                    }} />
+                    <History
+                        onSelectItem={(item) => {
+                            setResult({
+                                title: item.product_type || item.description || 'Товар',
+                                full_description: item.edited_text || item.generated_text,
+                                short_description: (item.edited_text || item.generated_text).substring(0, 120),
+                                style: item.style,
+                                attributes: {
+                                    product_type: item.product_type,
+                                    colors: item.colors ? JSON.parse(item.colors) : [],
+                                    objects: item.objects_detected ? JSON.parse(item.objects_detected) : []
+                                }
+                            });
+                            setCurrentHistoryId(item.id);
+                            setActiveTab('generator');
+                        }}
+                        onUpdate={loadUserSettings}
+                    />
                 )}
 
                 {activeTab === 'settings' && (
                     <Settings onSettingsChange={loadUserSettings} />
+                )}
+
+                {activeTab === 'abtest' && (
+                    <ABTest
+                        onClose={() => setActiveTab('history')}
+                        onUpdate={() => {
+                            loadUserSettings();
+                            setActiveTab('history');
+                        }}
+                    />
                 )}
             </main>
         </div>

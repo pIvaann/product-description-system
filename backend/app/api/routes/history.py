@@ -26,6 +26,10 @@ class HistoryItem(BaseModel):
     is_pinned: int
     sales_count: int
     conversion_rate: int
+    views_count: int
+    orders_count: int
+    revenue: float
+    ab_test_won: bool
     created_at: str
 
 
@@ -43,6 +47,10 @@ class UpdateHistoryRequest(BaseModel):
     edited_text: Optional[str] = None
     sales_count: Optional[int] = None
     conversion_rate: Optional[int] = None
+    views_count: Optional[int] = None
+    orders_count: Optional[int] = None
+    revenue: Optional[float] = None
+    ab_test_won: Optional[bool] = None
 
 
 @router.post("/save")
@@ -82,8 +90,12 @@ def get_history(current_user: User = Depends(get_current_user), db: Session = De
             "objects_detected": item.objects_detected,
             "base_description": item.base_description,
             "is_pinned": item.is_pinned,
-            "sales_count": item.sales_count,
-            "conversion_rate": item.conversion_rate,
+            "sales_count": item.sales_count or 0,
+            "conversion_rate": item.conversion_rate or 0,
+            "views_count": item.views_count or 0,
+            "orders_count": item.orders_count or 0,
+            "revenue": item.revenue or 0.0,
+            "ab_test_won": item.ab_test_won or False,
             "created_at": item.created_at.isoformat() if item.created_at else ""
         })
 
@@ -109,8 +121,12 @@ def get_history_item(history_id: int, current_user: User = Depends(get_current_u
         "objects_detected": item.objects_detected,
         "base_description": item.base_description,
         "is_pinned": item.is_pinned,
-        "sales_count": item.sales_count,
-        "conversion_rate": item.conversion_rate,
+        "sales_count": item.sales_count or 0,
+        "conversion_rate": item.conversion_rate or 0,
+        "views_count": item.views_count or 0,
+        "orders_count": item.orders_count or 0,
+        "revenue": item.revenue or 0.0,
+        "ab_test_won": item.ab_test_won or False,
         "created_at": item.created_at.isoformat() if item.created_at else ""
     }
 
@@ -131,14 +147,35 @@ def update_history(history_id: int, data: UpdateHistoryRequest, current_user: Us
         item.sales_count = data.sales_count
     if data.conversion_rate is not None:
         item.conversion_rate = data.conversion_rate
+    if data.views_count is not None:
+        item.views_count = data.views_count
+    if data.orders_count is not None:
+        item.orders_count = data.orders_count
+    if data.revenue is not None:
+        item.revenue = data.revenue
+    if data.ab_test_won is not None:
+        item.ab_test_won = data.ab_test_won
 
     db.commit()
-    return {"success": True}
+    db.refresh(item)
+
+    return {
+        "success": True,
+        "message": "Статистика сохранена",
+        "item": {
+            "id": item.id,
+            "sales_count": item.sales_count,
+            "conversion_rate": item.conversion_rate,
+            "views_count": item.views_count,
+            "orders_count": item.orders_count,
+            "revenue": item.revenue,
+            "ab_test_won": item.ab_test_won
+        }
+    }
 
 
 @router.delete("/{history_id}")
 def delete_history(history_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Удаляет запись из истории (только свою)"""
     item = db.query(GenerationHistory).filter(
         GenerationHistory.id == history_id,
         GenerationHistory.user_id == current_user.id

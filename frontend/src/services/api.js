@@ -88,7 +88,10 @@ export const updateHistory = async (id, data) => {
         headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify(data),
     });
-    if (!response.ok) throw new Error('Ошибка обновления истории');
+    if (!response.ok) {
+        const error = await response.text();
+        throw new Error(`Ошибка ${response.status}: ${error}`);
+    }
     return response.json();
 };
 
@@ -125,6 +128,32 @@ export const getCurrentUser = async () => {
     });
     if (!response.ok) {
         throw new Error('Ошибка получения пользователя');
+    }
+    return response.json();
+};
+
+export const updateProfile = async (data) => {
+    const response = await fetch(`${API_BASE_URL}/auth/update-profile`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify(data),
+    });
+    if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail || 'Ошибка обновления профиля');
+    }
+    return response.json();
+};
+
+export const changePassword = async (data) => {
+    const response = await fetch(`${API_BASE_URL}/auth/change-password`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+        body: JSON.stringify(data),
+    });
+    if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail || 'Ошибка изменения пароля');
     }
     return response.json();
 };
