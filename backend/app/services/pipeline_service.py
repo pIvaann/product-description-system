@@ -4,10 +4,7 @@ from typing import Dict, Any, List
 from .vision_service import VisionService
 from .description_service import DescriptionGenerator
 
-# Глобальный словарь для хранения этапов обработки
 task_stages = {}
-
-
 class ProductDescriptionPipeline:
     def __init__(self):
         print("🚀 Инициализация системы генерации описаний...")

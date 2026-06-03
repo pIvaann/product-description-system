@@ -226,7 +226,7 @@ body {
     color: #a0aec0;
     font-size: 0.8rem;
 }
-/* Стили для авторизации */
+
 .auth-container {
     max-width: 400px;
     margin: 100px auto;
@@ -323,7 +323,6 @@ body {
     background: rgba(255, 255, 255, 0.3);
 }
 
-/* История */
 .history-container {
     background: white;
     border-radius: 16px;
@@ -389,7 +388,6 @@ body {
     color: #718096;
 }
 
-/* Настройки */
 .settings-container {
     background: white;
     border-radius: 16px;
@@ -445,7 +443,6 @@ body {
     text-align: center;
 }
 
-/* Вкладки */
 .tabs {
     display: flex;
     gap: 1rem;
@@ -472,7 +469,6 @@ body {
     font-weight: 600;
 }
 
-/* Редактирование */
 .result-actions {
     display: flex;
     gap: 0.5rem;
@@ -691,7 +687,6 @@ body {
     color: white;
 }
 
-/* Галерея изображений */
 .image-gallery {
     margin-bottom: 1.5rem;
     padding-bottom: 1rem;
@@ -723,7 +718,6 @@ body {
     transform: scale(1.05);
 }
 
-/* Фильтры в истории */
 .filters-bar {
     display: flex;
     flex-wrap: wrap;
@@ -773,7 +767,6 @@ body {
     color: #4a5568;
 }
 
-/* Настройки */
 .settings-container {
     background: white;
     border-radius: 16px;
@@ -915,7 +908,6 @@ body {
     transition: width 0.3s ease;
 }
 
-/* Кнопка удаления в истории */
 .history-actions {
     display: flex;
     align-items: center;
@@ -946,8 +938,6 @@ body {
     flex-wrap: wrap;
     gap: 0.5rem;
 }
-
-/* Дополнительные стили для новых компонентов */
 
 .header-buttons {
     display: flex;
@@ -1017,7 +1007,6 @@ body {
     background: #5a67d8;
 }
 
-/* Меню с тремя точками */
 .history-menu {
     position: relative;
 }
@@ -1064,7 +1053,6 @@ body {
     background: #f7fafc;
 }
 
-/* Модальные окна */
 .stats-modal, .abtest-modal {
     position: fixed;
     top: 0;
@@ -1198,7 +1186,6 @@ body {
     background: #38a169;
 }
 
-/* A/B Test стили */
 .abtest-main-btn {
     width: 100%;
     padding: 0.75rem;
@@ -1352,7 +1339,6 @@ body {
     gap: 1rem;
 }
 
-/* Стили для профиля */
 .profile-section {
     background: #f7fafc;
     border-radius: 12px;
@@ -1407,7 +1393,6 @@ body {
     text-align: center;
 }
 
-/* A/B Test стили без ограничений */
 .descriptions-grid {
     max-height: 300px;
     overflow-y: auto;

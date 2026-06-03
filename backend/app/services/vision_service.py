@@ -1,7 +1,3 @@
-"""
-Сервис компьютерного зрения.
-Отвечает за распознавание объектов, цветов и категорий на изображении.
-"""
 import torch
 import numpy as np
 from PIL import Image
@@ -187,12 +183,10 @@ class VisionService:
         return unique_colors
 
     def extract_dominant_colors(self, image: Image.Image, n_colors: int = 3) -> List[str]:
-        """Извлекает доминирующие цвета из центральной области"""
         image_small = image.resize((200, 200))
         img_array = np.array(image_small)
         h, w = img_array.shape[0], img_array.shape[1]
 
-        # Берем центральную область 60%
         crop_h_start = int(h * 0.2)
         crop_h_end = int(h * 0.8)
         crop_w_start = int(w * 0.2)
@@ -204,7 +198,6 @@ class VisionService:
 
         pixels = center_area.reshape(-1, 3)
 
-        # Фильтруем слишком темные и слишком светлые пиксели
         filtered_pixels = []
         for p in pixels:
             brightness = (int(p[0]) + int(p[1]) + int(p[2])) // 3
@@ -227,7 +220,6 @@ class VisionService:
             avg_color = np.mean(filtered_pixels, axis=0).astype(int)
             sorted_colors = [avg_color]
 
-        # Выбираем самые насыщенные цвета
         vibrant_colors = []
         for c in sorted_colors:
             r, g, b = int(c[0]), int(c[1]), int(c[2])

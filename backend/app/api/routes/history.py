@@ -5,14 +5,12 @@ from pydantic import BaseModel
 from typing import List, Optional
 import json
 from datetime import datetime
-
 from ...core.database import get_db
 from ...models.user import User
 from ...models.history import GenerationHistory
 from .auth import get_current_user
 
 router = APIRouter(prefix="/history", tags=["История"])
-
 
 class HistoryItem(BaseModel):
     id: int
@@ -32,7 +30,6 @@ class HistoryItem(BaseModel):
     ab_test_won: bool
     created_at: str
 
-
 class SaveHistoryRequest(BaseModel):
     generated_text: str
     style: str
@@ -42,7 +39,6 @@ class SaveHistoryRequest(BaseModel):
     base_description: Optional[str] = None
     images_paths: Optional[list] = None
 
-
 class UpdateHistoryRequest(BaseModel):
     edited_text: Optional[str] = None
     sales_count: Optional[int] = None
@@ -51,7 +47,6 @@ class UpdateHistoryRequest(BaseModel):
     orders_count: Optional[int] = None
     revenue: Optional[float] = None
     ab_test_won: Optional[bool] = None
-
 
 @router.post("/save")
 def save_history(data: SaveHistoryRequest, current_user: User = Depends(get_current_user),
@@ -70,7 +65,6 @@ def save_history(data: SaveHistoryRequest, current_user: User = Depends(get_curr
     db.commit()
     db.refresh(history)
     return {"success": True, "id": history.id}
-
 
 @router.get("/all", response_model=List[HistoryItem])
 def get_history(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
@@ -101,7 +95,6 @@ def get_history(current_user: User = Depends(get_current_user), db: Session = De
 
     return result
 
-
 @router.get("/{history_id}")
 def get_history_item(history_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     item = db.query(GenerationHistory).filter(
@@ -129,7 +122,6 @@ def get_history_item(history_id: int, current_user: User = Depends(get_current_u
         "ab_test_won": item.ab_test_won or False,
         "created_at": item.created_at.isoformat() if item.created_at else ""
     }
-
 
 @router.put("/{history_id}")
 def update_history(history_id: int, data: UpdateHistoryRequest, current_user: User = Depends(get_current_user),
@@ -173,7 +165,6 @@ def update_history(history_id: int, data: UpdateHistoryRequest, current_user: Us
         }
     }
 
-
 @router.delete("/{history_id}")
 def delete_history(history_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     item = db.query(GenerationHistory).filter(
@@ -186,7 +177,6 @@ def delete_history(history_id: int, current_user: User = Depends(get_current_use
     db.delete(item)
     db.commit()
     return {"success": True, "message": "Запись удалена"}
-
 
 @router.post("/{history_id}/pin")
 def pin_history(history_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):

@@ -5,7 +5,6 @@ from fastapi import APIRouter, UploadFile, File, HTTPException, BackgroundTasks,
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 import aiofiles
-
 from ...core.database import get_db
 from ...core.config import config
 from ...models.task import Task
@@ -18,7 +17,6 @@ router = APIRouter()
 
 task_results = {}
 pipeline = ProductDescriptionPipeline()
-
 
 async def process_and_save_task(task_id: str, image_paths: list, style: str, db: Session, user_id: int,
                                 custom_prompt: str = None, settings: dict = None):
@@ -63,7 +61,6 @@ async def process_and_save_task(task_id: str, image_paths: list, style: str, db:
             task.error_message = str(e)
             db.commit()
         task_results[task_id] = {"error": str(e), "status": "failed"}
-
 
 @router.post("/upload", response_model=None)
 async def upload_image(
@@ -144,10 +141,8 @@ async def upload_image(
         "files_count": len(files)
     })
 
-
 @router.get("/result/{task_id}")
 async def get_result(task_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    # Проверяем этап обработки
     if task_id in task_stages:
         return {
             "task_id": task_id,

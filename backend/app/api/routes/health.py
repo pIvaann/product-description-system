@@ -1,8 +1,4 @@
-"""
-Эндпоинт для проверки работоспособности.
-"""
 from fastapi import APIRouter
-
 router = APIRouter()
 
 @router.get("/health", summary="Проверка состояния сервера")

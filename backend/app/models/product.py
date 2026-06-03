@@ -1,6 +1,3 @@
-"""
-Модель для хранения информации о товарах (для будущего использования).
-"""
 from sqlalchemy import Column, Integer, String, DateTime, Text, JSON, Float
 from sqlalchemy.sql import func
 from ..core.database import Base

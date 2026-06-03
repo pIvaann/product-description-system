@@ -1,6 +1,3 @@
-"""
-Сервис для генерации описаний через GigaChat API (Сбер).
-"""
 import os
 import re
 import asyncio
@@ -58,7 +55,6 @@ class GigaChatService:
 
             if response and hasattr(response, 'choices') and response.choices:
                 description = response.choices[0].message.content
-                # Очищаем от маркдауна
                 description = description.replace('**', '')
                 description = description.replace('__', '')
                 return description.strip()

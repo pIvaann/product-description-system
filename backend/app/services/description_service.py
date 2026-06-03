@@ -8,27 +8,21 @@ from .gigachat_service import GigaChatService
 gigachat = GigaChatService()
 used_templates = defaultdict(list)
 
-
 class DescriptionGenerator:
     def __init__(self):
         print("✅ Генератор описаний готов")
 
     def _remove_english_words(self, text: str) -> str:
-        """Удаляет английские слова из текста"""
         if not text:
             return text
 
-        # Удаляем звездочки
         text = text.replace('**', '')
         text = text.replace('__', '')
 
-        # Удаляем английские слова (любые последовательности латиницы)
         text = re.sub(r'[a-zA-Z]{2,}', '', text)
 
-        # Удаляем одиночные английские буквы
         text = re.sub(r'[a-zA-Z]', '', text)
 
-        # Очищаем лишние пробелы
         text = re.sub(r'\s+', ' ', text)
         text = text.strip()
 
@@ -50,7 +44,6 @@ class DescriptionGenerator:
         objects = features.get('objects', [])
         colors = features.get('colors', [])
 
-        # Очищаем и переводим
         color_names = self._get_color_names(colors)
         main_color = color_names[0] if color_names else ""
         base_desc_clean = self._clean_description(base_desc)
@@ -70,7 +63,6 @@ class DescriptionGenerator:
 
         description = None
 
-        # Пытаемся использовать GigaChat
         if gigachat.is_available():
             print("🎯 Генерация через GigaChat...")
             description = await gigachat.generate_description(
@@ -111,7 +103,6 @@ class DescriptionGenerator:
         }
 
     def _clean_description(self, text: str) -> str:
-        """Очищает описание"""
         remove_phrases = [
             'a man wearing', 'a woman wearing', 'a person wearing',
             'a man', 'a woman', 'a person', 'wearing', 'with',
@@ -152,7 +143,6 @@ class DescriptionGenerator:
         return f"{color_prefix}{title_base}"
 
     def _get_color_names(self, rgb_colors: List[str]) -> List[str]:
-        """Преобразует RGB коды в названия цветов"""
 
         color_map = {
             'rgb(0,0,0)': 'черный', 'rgb(27,27,27)': 'черный', 'rgb(30,30,30)': 'черный', 'rgb(40,40,40)': 'черный',
@@ -176,7 +166,6 @@ class DescriptionGenerator:
                     numbers = re.findall(r'\d+', rgb)
                     if len(numbers) == 3:
                         r, g, b = int(numbers[0]), int(numbers[1]), int(numbers[2])
-                        # Определяем по яркости и доминирующему каналу
                         if r > 200 and g < 100 and b < 100:
                             colors.append('красный')
                         elif r < 100 and g > 200 and b < 100:
@@ -201,7 +190,6 @@ class DescriptionGenerator:
             if c and c not in unique_colors:
                 unique_colors.append(c)
 
-        # Убираем нейтральные цвета, если есть насыщенные
         if len(unique_colors) > 1:
             neutral = ['белый', 'черный', 'серый', 'цветной']
             non_neutral = [c for c in unique_colors if c not in neutral]

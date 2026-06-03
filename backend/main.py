@@ -28,7 +28,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Подключаем статическую раздачу файлов из папки uploads
 uploads_dir = config.UPLOAD_DIR
 if not os.path.exists(uploads_dir):
     os.makedirs(uploads_dir)

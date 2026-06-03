@@ -2,14 +2,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional
-
 from ...core.database import get_db
 from ...models.user import User
 from ...models.settings import UserSettings
 from .auth import get_current_user
 
 router = APIRouter(prefix="/settings", tags=["Настройки"])
-
 
 class SettingsUpdate(BaseModel):
     default_style: Optional[str] = None
@@ -26,12 +24,10 @@ class SettingsUpdate(BaseModel):
     custom_prompt_template: Optional[str] = None
     saved_filters: Optional[dict] = None
 
-
 @router.get("/")
 def get_settings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     settings = db.query(UserSettings).filter(UserSettings.user_id == current_user.id).first()
     if not settings:
-        # Создаем настройки по умолчанию
         settings = UserSettings(user_id=current_user.id)
         db.add(settings)
         db.commit()
@@ -42,7 +38,6 @@ def get_settings(current_user: User = Depends(get_current_user), db: Session = D
             f"✅ Настройки загружены для пользователя {current_user.id}: tone={settings.tone}, length={settings.description_length}")
     return settings
 
-
 @router.put("/")
 def update_settings(data: SettingsUpdate, current_user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
@@ -51,7 +46,6 @@ def update_settings(data: SettingsUpdate, current_user: User = Depends(get_curre
         settings = UserSettings(user_id=current_user.id)
         db.add(settings)
 
-    # Обновляем все поля, которые пришли
     update_data = data.dict(exclude_unset=True)
     for key, value in update_data.items():
         setattr(settings, key, value)
